@@ -1,0 +1,767 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D 地球與衛星軌道面互動模擬器</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Inter & Noto Sans TC -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
+    <!-- Three.js & OrbitControls -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <style>
+        body {
+            font-family: 'Inter', 'Noto Sans TC', sans-serif;
+            background-color: #050810;
+            color: #e2e8f0;
+            overflow: hidden;
+            margin: 0;
+            padding: 0;
+            user-select: none;
+        }
+        /* 自訂滑桿樣式 */
+        input[type="range"] {
+            -webkit-appearance: none;
+            width: 100%;
+            height: 6px;
+            background: rgba(148, 163, 184, 0.25);
+            border-radius: 9999px;
+            outline: none;
+        }
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 16px;
+            height: 16px;
+            border-radius: 50%;
+            background: #38bdf8;
+            cursor: pointer;
+            box-shadow: 0 0 10px rgba(56, 189, 248, 0.8);
+            transition: transform 0.15s ease;
+        }
+        input[type="range"]::-webkit-slider-thumb:hover {
+            transform: scale(1.2);
+        }
+        .glass-panel {
+            background: rgba(10, 15, 30, 0.72);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(148, 163, 184, 0.2);
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
+        }
+        /* 滾動條美化 */
+        ::-webkit-scrollbar {
+            width: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: transparent;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: rgba(148, 163, 184, 0.3);
+            border-radius: 3px;
+        }
+        /* 開關按鈕樣式 */
+        .toggle-checkbox:checked {
+            right: 0;
+            border-color: #38bdf8;
+        }
+        .toggle-checkbox:checked + .toggle-label {
+            background-color: #0284c7;
+        }
+    </style>
+</head>
+<body class="relative w-screen h-screen overflow-hidden">
+
+    <!-- 3D 畫布容器 -->
+    <div id="canvas-container" class="absolute inset-0 w-full h-full z-0"></div>
+
+    <!-- 左上角標題與狀態資訊 -->
+    <div class="absolute top-3 left-3 sm:top-5 sm:left-5 z-10 pointer-events-none max-w-xs sm:max-w-sm">
+        <div class="glass-panel rounded-2xl px-4 py-3 sm:px-5 sm:py-3.5 pointer-events-auto">
+            <div class="flex items-center gap-2.5">
+                <span class="w-2.5 h-2.5 rounded-full bg-sky-400 animate-pulse shadow-[0_0_8px_#38bdf8]"></span>
+                <h1 class="text-base sm:text-lg font-bold tracking-wide text-white">3D 地球與衛星軌道面</h1>
+            </div>
+            <p class="text-[11px] sm:text-xs text-slate-400 mt-1 leading-relaxed">
+                拖曳旋轉視角、滾輪縮放。觀察斜切地心的<span class="text-sky-300 font-medium">軌道面</span>如何在<span class="text-emerald-300 font-medium">地球自轉</span>時，於地圖上劃出逐圈西移的<span class="text-rose-300 font-medium">正弦波軌跡</span>。
+            </p>
+            <div class="mt-2.5 pt-2 border-t border-slate-700/60 flex items-center justify-between text-[11px] font-mono text-slate-300">
+                <div>緯度: <span id="stat-lat" class="text-rose-400 font-semibold">0.0°</span></div>
+                <div>經度: <span id="stat-lon" class="text-amber-400 font-semibold">0.0°</span></div>
+                <div>圈數: <span id="stat-orbit" class="text-sky-400 font-semibold">1.0</span></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 右上角 / 手機版底部：互動控制面板 -->
+    <div class="absolute top-3 right-3 sm:top-5 sm:right-5 z-20 w-[260px] sm:w-[290px] max-h-[55vh] sm:max-h-[calc(100vh-280px)] overflow-y-auto glass-panel rounded-2xl p-3.5 sm:p-4 flex flex-col gap-3.5">
+        <!-- 面板收合標題 -->
+        <div class="flex items-center justify-between border-b border-slate-700/60 pb-2">
+            <span class="text-xs font-semibold uppercase tracking-wider text-slate-300">軌道與模擬控制</span>
+            <button id="btn-toggle-controls" class="text-xs text-sky-400 hover:text-sky-300 sm:hidden">收合</button>
+        </div>
+
+        <div id="controls-body" class="flex flex-col gap-3.5">
+            <!-- 軌道傾角滑桿 -->
+            <div>
+                <div class="flex justify-between items-center text-xs mb-1.5">
+                    <span class="text-slate-300">軌道傾角 (Inclination)</span>
+                    <span id="val-inclination" class="font-mono font-bold text-sky-400">26.0°</span>
+                </div>
+                <input id="slider-inclination" type="range" min="0" max="90" step="0.5" value="26">
+                <!-- 預設角度按鈕 -->
+                <div class="grid grid-cols-2 gap-1.5 mt-2">
+                    <button class="preset-btn text-[11px] py-1 px-2 rounded-lg bg-slate-800/80 hover:bg-sky-600/40 border border-slate-600/50 text-slate-200 transition" data-inc="0">赤道軌道 0°</button>
+                    <button class="preset-btn text-[11px] py-1 px-2 rounded-lg bg-sky-600/30 hover:bg-sky-600/50 border border-sky-400/60 text-sky-200 transition" data-inc="26">Starbase 26°</button>
+                    <button class="preset-btn text-[11px] py-1 px-2 rounded-lg bg-slate-800/80 hover:bg-sky-600/40 border border-slate-600/50 text-slate-200 transition" data-inc="51.6">ISS 太空站 51.6°</button>
+                    <button class="preset-btn text-[11px] py-1 px-2 rounded-lg bg-slate-800/80 hover:bg-sky-600/40 border border-slate-600/50 text-slate-200 transition" data-inc="90">極地軌道 90°</button>
+                </div>
+            </div>
+
+            <!-- 模擬速度 -->
+            <div>
+                <div class="flex justify-between items-center text-xs mb-1.5">
+                    <span class="text-slate-300">模擬速度</span>
+                    <span id="val-speed" class="font-mono font-bold text-emerald-400">1.0x</span>
+                </div>
+                <input id="slider-speed" type="range" min="0.2" max="5" step="0.2" value="1">
+            </div>
+
+            <!-- 播放控制按鈕 -->
+            <div class="grid grid-cols-2 gap-2">
+                <button id="btn-play" class="py-1.5 px-3 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-xs transition flex items-center justify-center gap-1.5 shadow-lg shadow-sky-500/20">
+                    <span id="play-icon">⏸</span>
+                    <span id="play-text">暫停</span>
+                </button>
+                <button id="btn-reset" class="py-1.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium text-xs border border-slate-600/60 transition">
+                    清除軌跡重設
+                </button>
+            </div>
+
+            <!-- 開關選項 -->
+            <div class="flex flex-col gap-2 pt-2 border-t border-slate-700/60 text-xs">
+                <label class="flex items-center justify-between cursor-pointer">
+                    <span class="text-slate-300">顯示半透明軌道面</span>
+                    <input id="chk-plane" type="checkbox" checked class="accent-sky-500 w-4 h-4 rounded cursor-pointer">
+                </label>
+                <label class="flex items-center justify-between cursor-pointer">
+                    <span class="text-slate-300">啟用地球自轉 (西→東)</span>
+                    <input id="chk-rotation" type="checkbox" checked class="accent-sky-500 w-4 h-4 rounded cursor-pointer">
+                </label>
+                <label class="flex items-center justify-between cursor-pointer">
+                    <span class="text-slate-300">顯示 Starbase 發射場</span>
+                    <input id="chk-starbase" type="checkbox" checked class="accent-amber-500 w-4 h-4 rounded cursor-pointer">
+                </label>
+            </div>
+
+            <!-- 圖例說明 -->
+            <div class="grid grid-cols-2 gap-y-1.5 gap-x-2 pt-2 border-t border-slate-700/60 text-[10px] text-slate-400">
+                <div class="flex items-center gap-1.5"><span class="w-2.5 h-0.5 bg-sky-400 inline-block"></span>軌道環 / 軌道面</div>
+                <div class="flex items-center gap-1.5"><span class="w-2.5 h-0.5 bg-rose-400 inline-block"></span>星下點歷史軌跡</div>
+                <div class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-rose-500 inline-block"></span>目前星下點</div>
+                <div class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-amber-400 inline-block"></span>Starbase (26°N, 97°W)</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 右下角：2D 同步投影地圖 (等距圓柱投影) -->
+    <div class="absolute bottom-3 right-3 sm:bottom-5 sm:right-5 z-20 glass-panel rounded-2xl p-2.5 sm:p-3 w-[calc(100vw-24px)] max-w-[400px] sm:w-[390px]">
+        <div class="flex items-center justify-between mb-1.5 px-1">
+            <span class="text-[11px] sm:text-xs font-semibold text-slate-200">2D 平面投影地圖 (等距圓柱投影)</span>
+            <span class="text-[10px] text-slate-400">即時正弦波軌跡</span>
+        </div>
+        <div class="relative w-full aspect-[2/1] rounded-xl overflow-hidden border border-slate-700/80 bg-[#081226]">
+            <canvas id="map2d" class="w-full h-full block"></canvas>
+        </div>
+    </div>
+
+    <script>
+        /**
+         * 全域狀態與常數設定
+         */
+        const EARTH_RADIUS = 2.0;
+        const ORBIT_RADIUS = 2.75; // 衛星軌道半徑 (稍微放大以便觀察)
+        // 德州 Starbase 發射場座標 (北緯 25.99°, 西經 97.15°)
+        const STARBASE_LAT = 26.0;
+        const STARBASE_LON = -97.1;
+
+        const state = {
+            inclinationDeg: 26.0,     // 軌道傾角 (度)
+            speedMultiplier: 1.0,     // 模擬速度倍率
+            isPlaying: true,          // 播放狀態
+            showPlane: true,          // 是否顯示半透明軌道面
+            earthRotationOn: true,    // 是否啟用地球自轉
+            showStarbase: true,       // 是否顯示 Starbase 發射場
+
+            // 模擬角度 (弧度)
+            orbitAngle: 0,            // 衛星在軌道平面上的相位角
+            earthAngle: 0,            // 地球自轉累計角度 (西→東，繞 Y 軸正方向旋轉)
+            
+            // 物理比例：假設星艦繞一圈約 90 分鐘，地球每小時轉 15°，故每繞一圈地球轉 22.5°
+            earthToOrbitRatio: 22.5 / 360.0,
+            
+            // 歷史軌跡資料：{ lat, lon } (經度單位為度 -180~180, 緯度 -90~90)
+            trackHistory: [],
+            maxTrackPoints: 900
+        };
+
+        /**
+         * 1. 動態繪製高解析度世界地圖 Canvas (供 3D 地球貼圖與 2D 平面投影共用底圖)
+         */
+        const mapWidth = 1024;
+        const mapHeight = 512;
+        const baseMapCanvas = document.createElement('canvas');
+        baseMapCanvas.width = mapWidth;
+        baseMapCanvas.height = mapHeight;
+        const baseMapCtx = baseMapCanvas.getContext('2d');
+
+        // 簡化的世界各大洲多邊形座標 [lon, lat]
+        const continents = [
+            // 北美洲
+            [[-168,66],[-162,70],[-140,70],[-125,70],[-110,68],[-95,69],[-80,62],[-65,59],[-55,51],[-64,45],[-70,42],[-76,35],[-81,25],[-83,30],[-90,29],[-97,26],[-96,19],[-88,21],[-84,10],[-78,8],[-84,11],[-92,15],[-105,20],[-110,24],[-117,32],[-124,42],[-130,54],[-142,60],[-155,58],[-165,60]],
+            // 格陵蘭
+            [[-52,60],[-42,61],[-35,66],[-20,73],[-18,80],[-35,83],[-55,81],[-68,76],[-58,69]],
+            // 南美洲
+            [[-78,9],[-72,12],[-62,10],[-50,0],[-35,-6],[-38,-14],[-42,-23],[-50,-30],[-58,-38],[-65,-43],[-68,-54],[-74,-52],[-73,-40],[-71,-28],[-76,-15],[-81,-5],[-79,2]],
+            // 歐洲
+            [[-9,37],[-9,43],[-2,43],[3,47],[8,54],[11,57],[5,60],[12,66],[22,70],[32,69],[40,66],[45,55],[38,46],[28,42],[24,38],[16,38],[12,44],[5,43],[-4,36]],
+            // 非洲
+            [[-17,15],[-14,26],[-6,36],[10,37],[20,32],[32,31],[43,12],[51,12],[42,0],[40,-12],[35,-24],[25,-34],[18,-34],[14,-20],[11,-6],[8,4],[0,5],[-8,5],[-15,10]],
+            // 亞洲
+            [[32,31],[36,37],[45,42],[55,48],[60,55],[68,66],[85,72],[110,73],[135,70],[168,66],[175,62],[160,56],[142,54],[136,44],[129,36],[122,38],[122,30],[118,24],[108,20],[105,10],[100,14],[96,18],[88,22],[80,8],[72,18],[65,25],[56,26],[48,30],[40,16],[34,26]],
+            // 台灣 (點綴標示)
+            [[120.2,22.0],[121.6,22.2],[121.9,25.2],[120.8,24.8]],
+            // 日本
+            [[130,31],[136,33],[141,36],[145,44],[141,45],[138,39],[132,34]],
+            // 澳洲
+            [[114,-22],[122,-17],[132,-12],[142,-11],[149,-20],[153,-28],[149,-37],[140,-38],[132,-32],[122,-34],[114,-34]],
+            // 南極洲 (簡化)
+            [[-180,-72],[-120,-73],[-60,-68],[0,-70],[60,-69],[120,-67],[180,-72],[180,-90],[-180,-90]]
+        ];
+
+        function lonLatToXY(lon, lat, width, height) {
+            const x = ((lon + 180) / 360) * width;
+            const y = ((90 - lat) / 180) * height;
+            return [x, y];
+        }
+
+        function drawBaseMap() {
+            const ctx = baseMapCtx;
+            // 深海漸層背景
+            const grad = ctx.createLinearGradient(0, 0, 0, mapHeight);
+            grad.addColorStop(0, '#07142b');
+            grad.addColorStop(0.5, '#0b1e3d');
+            grad.addColorStop(1, '#07142b');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, mapWidth, mapHeight);
+
+            // 繪製經緯網格 (每 30 度一條)
+            ctx.strokeStyle = 'rgba(56, 189, 248, 0.16)';
+            ctx.lineWidth = 1;
+            for (let lon = -180; lon <= 180; lon += 30) {
+                const [x] = lonLatToXY(lon, 0, mapWidth, mapHeight);
+                ctx.beginPath();
+                ctx.moveTo(x, 0);
+                ctx.lineTo(x, mapHeight);
+                ctx.stroke();
+            }
+            for (let lat = -60; lat <= 60; lat += 30) {
+                const [, y] = lonLatToXY(0, lat, mapWidth, mapHeight);
+                ctx.beginPath();
+                ctx.moveTo(0, y);
+                ctx.lineTo(mapWidth, y);
+                ctx.stroke();
+            }
+
+            // 赤道線強調
+            const [, eqY] = lonLatToXY(0, 0, mapWidth, mapHeight);
+            ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+            ctx.lineWidth = 2;
+            ctx.setLineDash([8, 6]);
+            ctx.beginPath();
+            ctx.moveTo(0, eqY);
+            ctx.lineTo(mapWidth, eqY);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            // 繪製大陸輪廓
+            ctx.fillStyle = 'rgba(30, 64, 96, 0.92)';
+            ctx.strokeStyle = 'rgba(125, 211, 252, 0.55)';
+            ctx.lineWidth = 1.5;
+
+            continents.forEach(poly => {
+                ctx.beginPath();
+                poly.forEach((pt, idx) => {
+                    const [x, y] = lonLatToXY(pt[0], pt[1], mapWidth, mapHeight);
+                    if (idx === 0) ctx.moveTo(x, y);
+                    else ctx.lineTo(x, y);
+                });
+                ctx.closePath();
+                ctx.fill();
+                ctx.stroke();
+            });
+        }
+
+        drawBaseMap();
+
+        /**
+         * 2. 初始化 Three.js 場景
+         */
+        const container = document.getElementById('canvas-container');
+        const scene = new THREE.Scene();
+
+        // 星空背景粒子
+        function createStarfield() {
+            const starGeo = new THREE.BufferGeometry();
+            const starCount = 1500;
+            const posArray = new Float32Array(starCount * 3);
+            for (let i = 0; i < starCount * 3; i += 3) {
+                const r = 40 + Math.random() * 60;
+                const theta = Math.random() * Math.PI * 2;
+                const phi = Math.acos(2 * Math.random() - 1);
+                posArray[i] = r * Math.sin(phi) * Math.cos(theta);
+                posArray[i + 1] = r * Math.cos(phi);
+                posArray[i + 2] = r * Math.sin(phi) * Math.sin(theta);
+            }
+            starGeo.setAttribute('position', new THREE.BufferAttribute(posArray, 3));
+            const starMat = new THREE.PointsMaterial({ color: 0xe2e8f0, size: 0.14, transparent: true, opacity: 0.8 });
+            scene.add(new THREE.Points(starGeo, starMat));
+        }
+        createStarfield();
+
+        const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 200);
+        camera.position.set(5.5, 4.2, 6.2);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        container.appendChild(renderer.domElement);
+
+        const controls = new THREE.OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.05;
+        controls.minDistance = 3.2;
+        controls.maxDistance = 18;
+
+        // 燈光設定
+        scene.add(new THREE.AmbientLight(0xffffff, 0.65));
+        const sunLight = new THREE.DirectionalLight(0xffffff, 1.0);
+        sunLight.position.set(10, 6, 8);
+        scene.add(sunLight);
+        const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.45);
+        rimLight.position.set(-8, -4, -6);
+        scene.add(rimLight);
+
+        /**
+         * 3. 地球群組 (會隨地球自轉一起旋轉)
+         */
+        const earthGroup = new THREE.Group();
+        scene.add(earthGroup);
+
+        const earthTexture = new THREE.CanvasTexture(baseMapCanvas);
+        const earthGeo = new THREE.SphereGeometry(EARTH_RADIUS, 64, 64);
+        const earthMat = new THREE.MeshPhongMaterial({
+            map: earthTexture,
+            specular: new THREE.Color('#1e293b'),
+            shininess: 18
+        });
+        const earthMesh = new THREE.Mesh(earthGeo, earthMat);
+        earthGroup.add(earthMesh);
+
+        // 大氣層微光暈
+        const atmoGeo = new THREE.SphereGeometry(EARTH_RADIUS * 1.03, 64, 64);
+        const atmoMat = new THREE.MeshBasicMaterial({
+            color: 0x38bdf8,
+            transparent: true,
+            opacity: 0.12,
+            side: THREE.BackSide
+        });
+        earthGroup.add(new THREE.Mesh(atmoGeo, atmoMat));
+
+        // 地球自轉軸 (南北極棒)
+        const axisPoints = [new THREE.Vector3(0, -EARTH_RADIUS - 0.8, 0), new THREE.Vector3(0, EARTH_RADIUS + 0.8, 0)];
+        const axisLine = new THREE.Line(
+            new THREE.BufferGeometry().setFromPoints(axisPoints),
+            new THREE.LineBasicMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.55 })
+        );
+        earthGroup.add(axisLine);
+
+        // 經緯度座標轉 Three.js 地球表面局部座標 (與 SphereGeometry UV 完全對齊)
+        function latLonToVector3(latDeg, lonDeg, radius) {
+            const phi = THREE.MathUtils.degToRad(90 - latDeg);
+            const theta = THREE.MathUtils.degToRad(lonDeg + 180);
+            const x = -radius * Math.sin(phi) * Math.cos(theta);
+            const y =  radius * Math.cos(phi);
+            const z =  radius * Math.sin(phi) * Math.sin(theta);
+            return new THREE.Vector3(x, y, z);
+        }
+
+        // 反換算：Three.js 地球局部座標轉經緯度 (度)
+        function vector3ToLatLon(vec) {
+            const r = vec.length();
+            const lat = 90 - THREE.MathUtils.radToDeg(Math.acos(THREE.MathUtils.clamp(vec.y / r, -1, 1)));
+            // 配合 SphereGeometry 的 UV 映射
+            let theta = Math.atan2(vec.z, -vec.x); // -pi ~ pi
+            let lon = THREE.MathUtils.radToDeg(theta) - 180;
+            while (lon < -180) lon += 360;
+            while (lon > 180) lon -= 360;
+            return { lat, lon };
+        }
+
+        // Starbase 發射場標記 (釘在地球表面上，跟著地球轉)
+        const starbaseMarker = new THREE.Group();
+        const sbPos = latLonToVector3(STARBASE_LAT, STARBASE_LON, EARTH_RADIUS + 0.025);
+        const sbPin = new THREE.Mesh(
+            new THREE.SphereGeometry(0.055, 16, 16),
+            new THREE.MeshBasicMaterial({ color: 0xfbbf24 })
+        );
+        sbPin.position.copy(sbPos);
+        const sbGlow = new THREE.Mesh(
+            new THREE.RingGeometry(0.07, 0.11, 24),
+            new THREE.MeshBasicMaterial({ color: 0xfbbf24, side: THREE.DoubleSide, transparent: true, opacity: 0.75 })
+        );
+        sbGlow.position.copy(sbPos.clone().multiplyScalar(1.005));
+        sbGlow.lookAt(sbPos.clone().multiplyScalar(2));
+        starbaseMarker.add(sbPin, sbGlow);
+        earthGroup.add(starbaseMarker);
+
+        // 3D 地表歷史軌跡線 (放在 earthGroup 裡，才會跟著地表一起自轉)
+        const max3DPoints = 1000;
+        const track3DPositions = new Float32Array(max3DPoints * 3);
+        const track3DGeo = new THREE.BufferGeometry();
+        track3DGeo.setAttribute('position', new THREE.BufferAttribute(track3DPositions, 3));
+        track3DGeo.setDrawRange(0, 0);
+        const track3DMat = new THREE.LineBasicMaterial({ color: 0xfb7185, linewidth: 2 });
+        const track3DLine = new THREE.Line(track3DGeo, track3DMat);
+        earthGroup.add(track3DLine);
+
+        /**
+         * 4. 軌道平面群組 (相對於宇宙固定，不隨地球自轉)
+         */
+        const orbitPlaneGroup = new THREE.Group();
+        scene.add(orbitPlaneGroup);
+
+        // 半透明圓盤「軌道面」切過地心
+        const discGeo = new THREE.CircleGeometry(ORBIT_RADIUS + 0.35, 96);
+        const discMat = new THREE.MeshBasicMaterial({
+            color: 0x38bdf8,
+            transparent: true,
+            opacity: 0.16,
+            side: THREE.DoubleSide,
+            depthWrite: false
+        });
+        const orbitDisc = new THREE.Mesh(discGeo, discMat);
+        orbitDisc.rotation.x = Math.PI / 2; // 預設平躺於赤道面
+        orbitPlaneGroup.add(orbitDisc);
+
+        // 明亮的衛星軌道圓環
+        const ringPoints = [];
+        for (let i = 0; i <= 128; i++) {
+            const a = (i / 128) * Math.PI * 2;
+            ringPoints.push(new THREE.Vector3(ORBIT_RADIUS * Math.cos(a), 0, ORBIT_RADIUS * Math.sin(a)));
+        }
+        const orbitRing = new THREE.Line(
+            new THREE.BufferGeometry().setFromPoints(ringPoints),
+            new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.9 })
+        );
+        orbitPlaneGroup.add(orbitRing);
+
+        // 簡易星艦 / 衛星 3D 模型
+        const shipGroup = new THREE.Group();
+        const shipBody = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.055, 0.055, 0.24, 16),
+            new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.7, roughness: 0.25 })
+        );
+        const shipNose = new THREE.Mesh(
+            new THREE.ConeGeometry(0.055, 0.14, 16),
+            new THREE.MeshStandardMaterial({ color: 0xf8fafc, metalness: 0.7, roughness: 0.25 })
+        );
+        shipNose.position.y = 0.19;
+        // 太陽能板 / 襟翼點綴
+        const wingGeo = new THREE.BoxGeometry(0.28, 0.015, 0.08);
+        const wingMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+        const wings = new THREE.Mesh(wingGeo, wingMat);
+        wings.position.y = -0.04;
+        shipGroup.add(shipBody, shipNose, wings);
+        orbitPlaneGroup.add(shipGroup);
+
+        // 地心 → 星下點 → 衛星的連接射線
+        const rayPositions = new Float32Array(2 * 3);
+        const rayGeo = new THREE.BufferGeometry();
+        rayGeo.setAttribute('position', new THREE.BufferAttribute(rayPositions, 3));
+        const rayLine = new THREE.Line(
+            rayGeo,
+            new THREE.LineBasicMaterial({ color: 0xf43f5e, transparent: true, opacity: 0.85 })
+        );
+        scene.add(rayLine);
+
+        // 星下點 3D 紅點標記
+        const subSatMarker = new THREE.Mesh(
+            new THREE.SphereGeometry(0.06, 16, 16),
+            new THREE.MeshBasicMaterial({ color: 0xf43f5e })
+        );
+        scene.add(subSatMarker);
+
+        function updateOrbitInclination() {
+            // 繞 X 軸旋轉整個軌道平面，即可設定軌道傾角
+            orbitPlaneGroup.rotation.x = THREE.MathUtils.degToRad(state.inclinationDeg);
+        }
+        updateOrbitInclination();
+
+        /**
+         * 5. 2D 平面投影地圖渲染
+         */
+        const map2dCanvas = document.getElementById('map2d');
+        const map2dCtx = map2dCanvas.getContext('2d');
+
+        function resize2DMap() {
+            const rect = map2dCanvas.parentElement.getBoundingClientRect();
+            const dpr = Math.min(window.devicePixelRatio || 1, 2);
+            map2dCanvas.width = rect.width * dpr;
+            map2dCanvas.height = rect.height * dpr;
+            map2dCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        }
+        resize2DMap();
+
+        function render2DMap(currentLat, currentLon) {
+            const w = map2dCanvas.parentElement.clientWidth;
+            const h = map2dCanvas.parentElement.clientHeight;
+            const ctx = map2dCtx;
+
+            ctx.clearRect(0, 0, w, h);
+            ctx.drawImage(baseMapCanvas, 0, 0, w, h);
+
+            // 繪製參考發射場 Starbase
+            if (state.showStarbase) {
+                const [sx, sy] = lonLatToXY(STARBASE_LON, STARBASE_LAT, w, h);
+                ctx.beginPath();
+                ctx.arc(sx, sy, 4.5, 0, Math.PI * 2);
+                ctx.fillStyle = '#fbbf24';
+                ctx.fill();
+                ctx.strokeStyle = '#000';
+                ctx.lineWidth = 1;
+                ctx.stroke();
+
+                ctx.font = 'bold 10px Inter, Noto Sans TC, sans-serif';
+                ctx.fillStyle = '#fde68a';
+                ctx.fillText('Starbase', sx + 6, sy + 3);
+            }
+
+            // 繪製歷史地面軌跡 (正弦波)
+            if (state.trackHistory.length > 1) {
+                ctx.beginPath();
+                ctx.strokeStyle = 'rgba(251, 113, 133, 0.9)';
+                ctx.lineWidth = 2;
+                let prevLon = state.trackHistory[0].lon;
+                const [startX, startY] = lonLatToXY(prevLon, state.trackHistory[0].lat, w, h);
+                ctx.moveTo(startX, startY);
+
+                for (let i = 1; i < state.trackHistory.length; i++) {
+                    const pt = state.trackHistory[i];
+                    const [x, y] = lonLatToXY(pt.lon, pt.lat, w, h);
+                    // 若經度跨過換日線 (±180°)，斷開線段避免橫穿整張地圖
+                    if (Math.abs(pt.lon - prevLon) > 180) {
+                        ctx.moveTo(x, y);
+                    } else {
+                        ctx.lineTo(x, y);
+                    }
+                    prevLon = pt.lon;
+                }
+                ctx.stroke();
+            }
+
+            // 繪製目前星下點紅點
+            const [cx, cy] = lonLatToXY(currentLon, currentLat, w, h);
+            ctx.beginPath();
+            ctx.arc(cx, cy, 5, 0, Math.PI * 2);
+            ctx.fillStyle = '#f43f5e';
+            ctx.fill();
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+        }
+
+        /**
+         * 6. 清除軌跡與重設
+         */
+        function clearTracks() {
+            state.trackHistory = [];
+            track3DGeo.setDrawRange(0, 0);
+        }
+
+        /**
+         * 7. 綁定互動控制介面
+         */
+        const sliderInc = document.getElementById('slider-inclination');
+        const valInc = document.getElementById('val-inclination');
+        const sliderSpeed = document.getElementById('slider-speed');
+        const valSpeed = document.getElementById('val-speed');
+        const btnPlay = document.getElementById('btn-play');
+        const playIcon = document.getElementById('play-icon');
+        const playText = document.getElementById('play-text');
+        const btnReset = document.getElementById('btn-reset');
+        const chkPlane = document.getElementById('chk-plane');
+        const chkRotation = document.getElementById('chk-rotation');
+        const chkStarbase = document.getElementById('chk-starbase');
+        const presetBtns = document.querySelectorAll('.preset-btn');
+        const btnToggleControls = document.getElementById('btn-toggle-controls');
+        const controlsBody = document.getElementById('controls-body');
+
+        sliderInc.addEventListener('input', (e) => {
+            state.inclinationDeg = parseFloat(e.target.value);
+            valInc.textContent = state.inclinationDeg.toFixed(1) + '°';
+            updateOrbitInclination();
+            clearTracks();
+        });
+
+        presetBtns.forEach(btn => {
+            btn.addEventListener('click', () => {
+                const inc = parseFloat(btn.dataset.inc);
+                state.inclinationDeg = inc;
+                sliderInc.value = inc;
+                valInc.textContent = inc.toFixed(1) + '°';
+                updateOrbitInclination();
+                clearTracks();
+            });
+        });
+
+        sliderSpeed.addEventListener('input', (e) => {
+            state.speedMultiplier = parseFloat(e.target.value);
+            valSpeed.textContent = state.speedMultiplier.toFixed(1) + 'x';
+        });
+
+        btnPlay.addEventListener('click', () => {
+            state.isPlaying = !state.isPlaying;
+            playIcon.textContent = state.isPlaying ? '⏸' : '▶';
+            playText.textContent = state.isPlaying ? '暫停' : '播放';
+        });
+
+        btnReset.addEventListener('click', () => {
+            state.orbitAngle = 0;
+            state.earthAngle = 0;
+            earthGroup.rotation.y = 0;
+            clearTracks();
+        });
+
+        chkPlane.addEventListener('change', (e) => {
+            state.showPlane = e.target.checked;
+            orbitDisc.visible = state.showPlane;
+        });
+
+        chkRotation.addEventListener('change', (e) => {
+            state.earthRotationOn = e.target.checked;
+            clearTracks();
+        });
+
+        chkStarbase.addEventListener('change', (e) => {
+            state.showStarbase = e.target.checked;
+            starbaseMarker.visible = state.showStarbase;
+        });
+
+        btnToggleControls.addEventListener('click', () => {
+            const isHidden = controlsBody.classList.toggle('hidden');
+            btnToggleControls.textContent = isHidden ? '展開' : '收合';
+        });
+
+        /**
+         * 8. 主動畫迴圈
+         */
+        let lastTime = performance.now();
+        let frameCount = 0;
+
+        const statLat = document.getElementById('stat-lat');
+        const statLon = document.getElementById('stat-lon');
+        const statOrbit = document.getElementById('stat-orbit');
+
+        function animate(now) {
+            requestAnimationFrame(animate);
+            const dt = Math.min((now - lastTime) / 1000, 0.1);
+            lastTime = now;
+
+            if (state.isPlaying) {
+                const dOrbit = dt * 0.85 * state.speedMultiplier;
+                state.orbitAngle += dOrbit;
+                if (state.earthRotationOn) {
+                    state.earthAngle += dOrbit * state.earthToOrbitRatio;
+                    earthGroup.rotation.y = state.earthAngle;
+                }
+            }
+
+            // 更新衛星在軌道平面中的局部位置
+            const sx = ORBIT_RADIUS * Math.cos(state.orbitAngle);
+            const sz = ORBIT_RADIUS * Math.sin(state.orbitAngle);
+            shipGroup.position.set(sx, 0, sz);
+            // 讓衛星朝向切線前進方向
+            const tangent = new THREE.Vector3(-Math.sin(state.orbitAngle), 0, Math.cos(state.orbitAngle));
+            shipGroup.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), tangent);
+
+            // 取得衛星的世界座標
+            shipGroup.updateWorldMatrix(true, false);
+            const shipWorldPos = new THREE.Vector3();
+            shipGroup.getWorldPosition(shipWorldPos);
+
+            // 計算星下點的世界座標 (投影到地球半徑)
+            const subSatWorldPos = shipWorldPos.clone().normalize().multiplyScalar(EARTH_RADIUS + 0.015);
+            subSatMarker.position.copy(subSatWorldPos);
+
+            // 更新地心 → 衛星的射線
+            const rayAttr = rayGeo.attributes.position;
+            rayAttr.setXYZ(0, 0, 0, 0);
+            rayAttr.setXYZ(1, shipWorldPos.x, shipWorldPos.y, shipWorldPos.z);
+            rayAttr.needsUpdate = true;
+
+            // 將星下點的世界座標轉換到「地球局部座標」，以便記錄隨地球自轉的相對經緯度
+            earthGroup.updateWorldMatrix(true, false);
+            const subSatLocalPos = earthGroup.worldToLocal(subSatWorldPos.clone());
+            const { lat, lon } = vector3ToLatLon(subSatLocalPos);
+
+            // 更新數據面板
+            statLat.textContent = (lat >= 0 ? lat.toFixed(1) + '°N' : Math.abs(lat).toFixed(1) + '°S');
+            statLon.textContent = (lon >= 0 ? lon.toFixed(1) + '°E' : Math.abs(lon).toFixed(1) + '°W');
+            statOrbit.textContent = (state.orbitAngle / (Math.PI * 2) + 1).toFixed(1);
+
+            // 每隔幾幀紀錄一次歷史軌跡點
+            frameCount++;
+            if (state.isPlaying && frameCount % 2 === 0) {
+                state.trackHistory.push({ lat, lon });
+                if (state.trackHistory.length > state.maxTrackPoints) {
+                    state.trackHistory.shift();
+                }
+
+                // 同步更新 3D 地表軌跡線
+                const count = Math.min(state.trackHistory.length, max3DPoints);
+                const posArr = track3DGeo.attributes.position.array;
+                for (let i = 0; i < count; i++) {
+                    const pt = state.trackHistory[i];
+                    const v = latLonToVector3(pt.lat, pt.lon, EARTH_RADIUS + 0.018);
+                    posArr[i * 3] = v.x;
+                    posArr[i * 3 + 1] = v.y;
+                    posArr[i * 3 + 2] = v.z;
+                }
+                track3DGeo.attributes.position.needsUpdate = true;
+                track3DGeo.setDrawRange(0, count);
+            }
+
+            // 更新 2D 投影地圖
+            render2DMap(lat, lon);
+
+            controls.update();
+            renderer.render(scene, camera);
+        }
+
+        // 響應式視窗縮放
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            resize2DMap();
+        });
+
+        window.onload = function () {
+            requestAnimationFrame(animate);
+        };
+    </script>
+</body>
+</html>
